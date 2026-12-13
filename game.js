@@ -1,3 +1,4 @@
+import {makeCourse} from './courses.mjs'
 import courses from './levels.json'
 import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import * as T from 'three'
@@ -21,7 +22,7 @@ function wood(url,vertical=false){let t=new T.TextureLoader().load(url);t.colorS
 let dark=mat({map:wood(walnut),roughness:.39}),side=mat({map:wood(walnut,true),roughness:.39}),light=mat({map:wood(maple),color:0xe8c79c}),cross=mat({map:wood(maple,true),color:0xe8c79c}),black=mat({color:0x24150e}),gold=mat({color:0xeeba63,metalness:.54,roughness:.29})
 let level=0,checkpoints=[],path=[[0,0],[3,0],[3,2],[1,2],[1,4],[4,4],[4,6],[2,6],[2,7],[6,7],[6,5],[8,5],[8,3],[6,3],[6,1],[8,1],[8,0],[11,0],[11,2],[10,2],[10,4],[12,4],[12,6],[10,6],[10,7],[8,7]]
 let holes=[[4,0],[6,0],[12,0],[1,1],[9,1],[0,2],[5,2],[8,2],[2,3],[12,3],[0,4],[6,4],[9,4],[2,5],[5,5],[10,5],[0,6],[7,6],[12,7]].map(([x,z])=>[x+.5,z+.5])
-let walls=[];const classic={route:path,holes};const tray=new T.Group();board.add(tray)
+let walls=[];const classic={route:path.map(([x,z])=>[x+.5,z+.5]),holes,markers:[1,3,5,7,9,11,13,15,17,19,21,23],checkpoints:[5,11,17]};const tray=new T.Group();board.add(tray)
 function wall(x,z,w,d){walls.push([x,z,w/2,d/2]);box(w,.34,d,w>d?light:cross,x,.168,z,.018,tray)}
 function batch(group,material){
 let objects=group.children.filter(o=>o.material===material&&o.geometry&&!o.geometry.index)
@@ -31,17 +32,62 @@ group.remove(...objects);mesh(combined,material,0,0,0,group)}
 function row(z,...pairs){for(let i=0;i<pairs.length;i+=2)wall((pairs[i]+pairs[i+1])/2,z,pairs[i+1]-pairs[i]+.09,.115)}
 function col(x,...pairs){for(let i=0;i<pairs.length;i+=2)wall(x,(pairs[i]+pairs[i+1])/2,.115,pairs[i+1]-pairs[i]+.09)}
 const img=new Image();img.src=maple
+// A transparent light ring sits on the wood so the printed number stays legible.
+const halo=canvas(128,128)
+const gradient=halo.createRadialGradient(64,64,0,64,64,64)
+for(const [r,alpha] of [[0,0],[.31,.1],[.36,1],[.42,1],[.46,.67],[.67,.23],[1,0]])
+  gradient.addColorStop(r,`rgba(255,255,255,${alpha})`)
+halo.fillStyle=gradient;halo.fillRect(0,0,128,128)
+const haloMap=texture(halo), haloGeometry=new T.PlaneGeometry(1.15,1.15)
+const lights=[]
+function setupLights(indices){
+  for(const {ring} of lights){board.remove(ring);ring.material.dispose()}
+  lights.length=0
+  for(const i of indices){
+    const [x,z]=path[i]
+    const ring=mesh(haloGeometry,new T.MeshBasicMaterial({
+      map:haloMap,color:checkpoints.includes(i)?0x60ffaf:0xffbb0a,
+      transparent:true,depthWrite:false,toneMapped:false
+    }),x,.008,z)
+    ring.rotation.x=-pi/2
+    ring.castShadow=ring.receiveShadow=ring.visible=false
+    lights.push({i,ring,pulse:0,inside:false})
+  }
+}
+function visitMarkers(){
+  for(const light of lights){
+    const {i,ring}=light
+    const distance=Math.hypot(x-ring.position.x,z-ring.position.z)
+    if(distance>.42)light.inside=false
+    if(distance>.35||light.inside)continue
+    light.inside=true
+    light.pulse=1
+    ring.visible=true
+    if(checkpoints.includes(i))save=Math.max(save,i)
+  }
+}
+function animateLights(dt){
+  for(const light of lights){
+    if(!light.pulse)continue
+    light.pulse=Math.max(0,light.pulse-dt/.85)
+    const t=light.pulse
+    light.ring.scale.setScalar(1+.54*t)
+    light.ring.material.opacity=.97+.03*t
+    dirty=true
+  }
+}
+function recordKey(){return level?'labyrinthSlalom'+level:'labyrinthBestV1'}
 function loadLevel(id){
 for(let o of tray.children){
 o.geometry.dispose()
 if(o.material!==light&&o.material!==cross){o.material.map?.dispose();o.material.dispose()}}
 tray.clear();walls=[];level=id;prevX=-1;record=0
-try{record=Number(localStorage['labyrinthBestV'+(level+1)])||0}catch{}
+try{record=Number(localStorage[recordKey()])||0}catch{}
 $('level').selectedIndex=id
 $('again').textContent=id===3?'Play again':'Next level'
-const data=id?courses[id-1]:classic
+const data=id?makeCourse(courses[id-1],id):classic
 path=data.route;holes=data.holes;H=.343+id*.014
-checkpoints=[[5,11,17],[11,23],[19],[]][id]
+checkpoints=data.checkpoints;setupLights(data.markers)
 if(id){for(let [vertical,...pairs] of data.lines)(vertical?col:row)(...pairs)}
 else{
 row(1,0,3,4,6,10,11);row(2,1,3,4,5,7,10);row(3,2,6,7,9,11,13);row(4,2,4,6,8);row(5,0,4,5,7,9,12);row(6,1,4,7,11);row(7,0,2,3,6,7,10,11,12)
@@ -51,18 +97,20 @@ batch(tray,light);batch(tray,cross)
 let c=canvas(2600,1600);c.scale(200,200);c.drawImage(img,0,0,13,8)
 for(let [x,z,w,d] of [...walls,[0,4,.02,4],[13,4,.02,4],[6.5,0,6.5,.02],[6.5,8,6.5,.02]]){
 for(let i=1;i<=14;i++){let b=i*.012;c.fillStyle='rgba(66,27,5,'+(.058*(1-i/15))+')';c.beginPath();c.roundRect(x-w-b,z-d-b,2*w+2*b,2*d+2*b,b);c.fill()}}
-let pts=path.map(([x,y])=>[x+.5,y+.5])
+let pts=path
 c.strokeStyle='#85532c';c.lineWidth=.035;c.setLineDash([.073,.084]);c.lineCap='round';c.beginPath();c.moveTo(...pts[0])
 for(let i=1;i<pts.length-1;i++)c.arcTo(...pts[i],...pts[i+1],.18)
 c.lineTo(...pts.at(-1));c.stroke();c.setLineDash([])
 function circle(x,z,r,fill){c.beginPath();c.arc(x,z,r,0,2*pi);c.fillStyle=fill;c.fill()}
 c.textAlign='center';c.textBaseline='middle'
 let n=0
-for(let i=1;i<path.length-1;i+=2){
+for(let i of data.markers){
 let [x,z]=pts[i];circle(x,z,.21,checkpoints.includes(i)?'#315e48':'#e7c58e');c.strokeStyle='#88542f';c.lineWidth=.022;c.stroke();c.fillStyle=checkpoints.includes(i)?'#fff4d4':'#6c391d';c.font='bold .258px Georgia';c.fillText(++n,x,z+.012)}
-for(let [x,z,color] of [[.5,.5,'#315e48'],[8.5,7.5,'#992f1f']]){circle(x,z,.403,color);circle(x,z,.352,'#ebcb95');circle(x,z,.31,color)}
-c.font='bold .21px Arial';c.fillStyle='#35563b';if(!level)c.fillText('START',1.36,.28);c.fillStyle='#8d2b19';c.fillText('FINISH',7.59,7.52)
+for(let [x,z,color] of [[...path[0],'#315e48'],[...path.at(-1),'#992f1f']]){circle(x,z,.403,color);circle(x,z,.352,'#ebcb95');circle(x,z,.31,color)}
+c.font='bold .21px Arial';c.fillStyle='#35563b';if(!level)c.fillText('START',1.36,.28);c.fillStyle='#8d2b19';if(!level)c.fillText('FINISH',7.59,7.52)
+c.save();c.translate(path.at(-1)[0]-8.5,path.at(-1)[1]-7.5)
 c.fillStyle='#fff2cc';c.fillRect(8.35,7.32,.035,.37);for(let a=0;a<4;a++)for(let b=0;b<3;b++)if((a+b)%2===0)c.fillRect(8.38+.068*a,7.32+.063*b,.07,.065)
+c.restore()
 let inner=mat({color:0x4b2918,side:T.BackSide}),depth=basic(0x120b08);let shape=new T.Shape();shape.moveTo(0,0);shape.lineTo(13,0);shape.lineTo(13,8);shape.lineTo(0,8);shape.closePath()
 for(let [x,z] of holes){
 let p=new T.Path();p.absarc(x,z,H,0,pi*2,true);shape.holes.push(p)
@@ -115,7 +163,14 @@ function clear(){keys.clear();pointers.clear();tx=tz=0}
 function reset(full=true){
 if(motion&&full)origin=null
 if(full){elapsed=save=drops=0;started=won=false;$('msg').hidden=true}
-clear();[x,z]=path[save];x+=.5;z+=.5;vx=vz=ax=az=0;fall=null;dirty=true;show()}
+for(const light of lights){
+  light.inside=light.i===save
+  light.pulse=0
+  if(full||light.i>save)light.ring.visible=false
+  light.ring.scale.setScalar(1)
+  light.ring.material.opacity=.97
+}
+clear();[x,z]=path[save];vx=vz=ax=az=0;fall=null;dirty=true;show()}
 function enable(){
 if(muted)return
 if(!audio){audio=new AudioContext();let buf=audio.createBuffer(1,audio.sampleRate,audio.sampleRate),data=buf.getChannelData(0)
@@ -222,11 +277,11 @@ let hit=dx*vx+dz*vz
 if(hit<0){vx-=1.24*hit*dx;vz-=1.24*hit*dz;if(hit<-.45){tone(265+Math.random()*50,Math.min(.13,-hit*.038));tone(950,.015,.036)}}}
 for(let [a,b] of holes){
 let d=Math.hypot(x-a,z-b)
-if(d<H-.088){fall={x:a,z:b,t:0};drops++;clear();tone(158,.15,.18,.12);tone(84,.14,.28,.24);break}
+if(d<H-(level ? .035 : .088)){fall={x:a,z:b,t:0};drops++;clear();tone(158,.15,.18,.12);tone(84,.14,.28,.24);break}
 if(d<H){vx+=(a-x)*dt*21;vz+=(b-z)*dt*21}}
-for(let i of checkpoints)if(save<i&&Math.hypot(x-path[i][0]-.5,z-path[i][1]-.5)<.35)save=i
-if(Math.hypot(x-8.5,z-7.5)<.325){
-won=true;clear();if(!record||elapsed<record){record=elapsed;try{localStorage['labyrinthBestV'+(level+1)]=record}catch{}}
+if(!fall)visitMarkers()
+if(Math.hypot(x-path.at(-1)[0],z-path.at(-1)[1])<.325){
+won=true;clear();if(!record||elapsed<record){record=elapsed;try{localStorage[recordKey()]=record}catch{}}
 $('msg').hidden=false;$('result').textContent=clock(elapsed)+'  ·  '+drops+' fall'+(drops===1?'':'s');[523,659,784,1047].forEach((f,i)=>tone(f,.07,.52,i*.11))}
 dirty=true}
 let prevX=-1,prevZ=-1
@@ -234,6 +289,7 @@ function loop(t){
 requestAnimationFrame(loop)
 let dt=Math.min(.12,(t-last)/1000);last=t
 if(document.hidden)return
+animateLights(dt)
 if(started&&!won&&!fall&&!dirty&&!keys.size&&!tx&&!tz&&Math.abs(ax)+Math.abs(az)+Math.abs(vx)+Math.abs(vz)<.00001){
 elapsed+=dt;if($('time').textContent!==clock(elapsed))show();return}
 while(dt>0){let d=Math.min(dt,1/180);tick(d);dt-=d}

@@ -1,6 +1,6 @@
 # Labyrinth
 
-Guide a steel ball through a wooden maze by tilting the playing surface. Follow the dotted line to the checkered flag. Green numbers mark checkpoints.
+Guide a steel ball through a wooden maze by tilting the playing surface. Follow the dotted line to the checkered flag. Cross a number to light it up. Green numbers mark checkpoints. After a fall, lights beyond the last checkpoint go out.
 
 Open [index.html](index.html), click **Download raw file**, and open it in a modern browser with WebGL 2. The game includes its own textures and runs offline.
 
@@ -18,10 +18,12 @@ Open [index.html](index.html), click **Download raw file**, and open it in a mod
 | Expert | 25 | 1 |
 | Master | 28 | 0 |
 
-Best times are stored locally for each course.
+On Hard, Expert and Master, steer around alternating holes and brake before turns. Best times are stored locally for each course. The redesigned boards have separate records from the original layouts.
 
 ## Build
 
-Run `npm ci` followed by `npm run build` to regenerate the standalone `index.html`. The game logic and Classic board are in `game.js`, the other courses are in `levels.json`, and the interface is in `index.tpl`.
+Run `npm ci` followed by `npm run build` to regenerate the standalone `index.html`. The game logic and Classic board are in `game.js`, `courses.mjs` builds the upper boards from `levels.json`, and the interface is in `index.tpl`.
+
+Run `node --test courses.test.mjs` to check the upper courses for route clearance and hazard placement.
 
 The game bundles [Three.js](https://threejs.org/). See [its MIT license](THREE-LICENSE.txt).
